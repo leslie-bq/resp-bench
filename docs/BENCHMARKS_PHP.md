@@ -48,6 +48,11 @@ make php-run \
   METRICS_OUTPUT=output/php.ndjson
 ```
 
+To benchmark a published release on AWS (installed with PIE from Packagist, then
+filed under `runs/php/<version>/`), use `infra/aws/bench-aws.sh deploy
+--php-client-version <version> --matrix perf-php` (or `soak-php`); see
+[../infra/README.md](../infra/README.md#selecting-a-php-glide-version).
+
 Or through the matrix orchestrator (the `valkey-glide-php` driver id maps to the
 `php` engine):
 

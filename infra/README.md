@@ -144,10 +144,49 @@ infra/aws/bench-aws.sh deploy \
 Locally, the same variable drives the Ruby engine:
 `VALKEY_GLIDE_RUBY_VERSION=1.1.0.pre.rc2 make ruby-build`.
 
+### Selecting a PHP GLIDE version
+
+`--php-client-version <version>` picks the exact `valkey-io/valkey-glide-php`
+release the instance installs with [PIE](https://github.com/php/pie) from
+Packagist. It flows through the `PhpClientVersion` stack parameter into the
+instance as `VALKEY_GLIDE_PHP_VERSION`, which `provision.sh` installs.
+`phpredis/phpredis` is installed too, as the yardstick. One run uses one
+version; to compare versions, launch separate runs with the same matrix,
+instance type, and workload.
+
+```
+infra/aws/bench-aws.sh deploy \
+  --matrix perf-php \
+  --instance-type c5.metal \
+  --php-client-version 1.3.0-rc1 \
+  --repo-tag <pushed-branch-or-tag>
+```
+
+- **Opt-in.** With no `--php-client-version`, nothing PHP is installed, so
+  existing runs are unchanged. The install compiles the GLIDE Rust core from
+  source, which adds many minutes to provisioning (the readiness gate allows
+  45 minutes in total).
+- **Use a PHP matrix** (`perf-php`, `soak-php`, `php-driver-comparison`). The
+  option only affects matrices that select the `valkey-glide-php` or
+  `phpredis` drivers.
+- **Use the Packagist version string without the `v`** (`1.3.0-rc1`, not
+  `v1.3.0-rc1`). List what's published with
+  `composer show -a valkey-io/valkey-glide-php` or the
+  [Packagist page](https://packagist.org/packages/valkey-io/valkey-glide-php).
+- **Cannot be combined** with `--ruby-client-version`.
+- **PHP version:** `provision.sh` installs PHP 8.3 on dnf systems; override
+  with `PHP_MINOR`.
+- **Where to confirm it:** each result line reports the loaded extension
+  version as `metadata.primary_driver_version`; `run-metadata.json` records
+  `clients.valkey_glide_php.requested` and `.resolved` (from
+  `phpversion('valkey_glide')`) and `clients.phpredis.resolved`.
+- **Results are filed by version:** `runs/php/<base>/release/<job_id>/` for
+  releases and `runs/php/<base>/rc/<base>-<tag>/<job_id>/` for prereleases.
+
 ## What lands in S3
 
 Results go to `runs/<job_id>/`. Runs launched with an explicit
-`--ruby-client-version` go to a version-keyed prefix instead, so all runs of
+`--ruby-client-version` (or `--php-client-version`) go to a version-keyed prefix instead, so all runs of
 one Ruby GLIDE version (and its RCs) sit together:
 
 | `--ruby-client-version` | Prefix |
@@ -164,13 +203,15 @@ every run of one RC (including repeats) sits together. `1.1.0.pre.rc2` and
 keeps the exact gem version. The prefix always stays under `runs/` (the only
 prefix the instance can write). `deploy` prints the prefix, `run-metadata.json`
 records it as `s3_prefix`, and `bench-aws.sh check <job_id>` finds a run in
-either layout.
+any layout. PHP runs use the same scheme under `runs/php/` (for example
+`--php-client-version 1.3.0-rc1` files under
+`runs/php/1.3.0/rc/1.3.0-rc1/<job_id>/`).
 
 ```
 <prefix>/
   report.html          # interactive Plotly report (scalability + delta)
   run-metadata.json    # job id, status, matrix, repo tag + git sha, Valkey
-                       #   version, Ruby GLIDE requested/resolved version,
+                       #   version, Ruby and PHP GLIDE requested/resolved versions,
                        #   instance type / id / AZ / AMI, region, timing
   results/             # raw sweep output: *.ndjson, *.system.ndjson, _manifest.json
   graphs/              # generated graph assets

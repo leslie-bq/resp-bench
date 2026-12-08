@@ -1,0 +1,18 @@
+{
+    "description": "Performance sweep - PHP: valkey-glide-php vs PHPRedis (high-throughput configs). Select the GLIDE extension with bench-aws.sh --php-client-version (installed with PIE from Packagist; no default); PHPRedis is the stable yardstick, so compare GLIDE/PHPRedis ratios across runs to cancel instance-to-instance noise. The PHP engine runs one forked worker per connection, so connections stop at 16 to match perf-ruby.",
+    "x_axis": "connections",
+    "workload_template": "configs/workloads/reference/basic-standalone-single-client-1M-reqs.json",
+    "iterations": 3,
+    "dimensions": {
+        "connections": [
+            1,
+            4,
+            8,
+            16
+        ],
+        "driver_config": [
+            "configs/drivers/high-throughput/valkey-glide-php.json",
+            "configs/drivers/high-throughput/phpredis.json"
+        ]
+    }
+}

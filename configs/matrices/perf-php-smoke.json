@@ -1,0 +1,16 @@
+{
+    "description": "Smoke test of the PHP performance pipeline: valkey-glide-php vs PHPRedis, 10 s workload at 1 and 4 connections, 1 iteration. Not a performance signal; use perf-php for the real sweep. Select the extension with bench-aws.sh --php-client-version.",
+    "x_axis": "connections",
+    "workload_template": "configs/workloads/reference/basic-standalone-single-client-10-secs.json",
+    "iterations": 1,
+    "dimensions": {
+        "connections": [
+            1,
+            4
+        ],
+        "driver_config": [
+            "configs/drivers/high-throughput/valkey-glide-php.json",
+            "configs/drivers/high-throughput/phpredis.json"
+        ]
+    }
+}

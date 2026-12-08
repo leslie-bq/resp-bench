@@ -26,6 +26,11 @@
 #   DOTNET_ROOT    Where to install the .NET SDK. Default: /usr/local/dotnet
 #                  (falls back to $HOME/.dotnet if that is not writable).
 #   DOTNET_CHANNEL .NET SDK channel to install. Default: 10.0
+#   VALKEY_GLIDE_PHP_VERSION
+#                  valkey-io/valkey-glide-php version to install with PIE from
+#                  Packagist (e.g. 1.2.0, 1.3.0-rc1). Empty (default) skips the
+#                  PHP toolchain and extension installs entirely.
+#   PHP_MINOR      PHP minor version to install on dnf systems. Default: 8.3
 #   SKIP_SERVER_BUILD  If "1", skip compiling the Valkey server.
 #   SKIP_WARM_CACHES   If "1", skip the throwaway engine builds.
 #
@@ -337,10 +342,92 @@ git -C "${GLIDE_CHECKOUT_DIR}" fetch --depth 1 origin "${GLIDE_COMMIT}"
 git -C "${GLIDE_CHECKOUT_DIR}" checkout --detach "${GLIDE_COMMIT}"
 git -C "${GLIDE_CHECKOUT_DIR}" rev-parse --short HEAD 2>&1 | sed 's/^/[provision]   valkey-glide @ /' || true
 
+# ═════════════════════════════════════════════════════════════════════════════
+# LANGUAGE: PHP — engines: valkey-glide-php, phpredis. OPT-IN: runs only when
+#   VALKEY_GLIDE_PHP_VERSION is set, because installing ext-valkey_glide
+#   compiles the GLIDE Rust core from source (PIE "pre-packaged-source"),
+#   which adds many minutes to provisioning.
+#
+#   The exact valkey-io/valkey-glide-php release is installed with PIE from
+#   Packagist, so a run benchmarks the published package, not a branch. The
+#   build needs: PHP dev headers + autotools, protobuf-c (+ protoc-c),
+#   protoc >= 3.20 (installed by the Rust block above), libffi, a Rust
+#   toolchain and cbindgen. phpredis is installed with PIE too, as the
+#   yardstick for the GLIDE/phpredis ratio.
+# ═════════════════════════════════════════════════════════════════════════════
+
+VALKEY_GLIDE_PHP_VERSION="${VALKEY_GLIDE_PHP_VERSION:-}"
+if [ -n "${VALKEY_GLIDE_PHP_VERSION}" ]; then
+  PHP_MINOR="${PHP_MINOR:-8.3}"
+  log "LANGUAGE: PHP — installing PHP ${PHP_MINOR} + build deps, then valkey-glide-php ${VALKEY_GLIDE_PHP_VERSION} via PIE"
+
+  if [ "${PKG}" = "dnf" ]; then
+    pkg_install "php${PHP_MINOR}" "php${PHP_MINOR}-cli" "php${PHP_MINOR}-devel" \
+                autoconf automake libtool unzip protobuf-c-devel protobuf-c-compiler \
+                libffi-devel -- \
+                php-cli php-dev autoconf automake libtool unzip libprotobuf-c-dev \
+                protobuf-c-compiler libffi-dev
+    # PIE (a Composer-style phar) needs these; names differ by distro, so a
+    # miss here surfaces as a clear PIE error rather than failing provisioning.
+    pkg_install "php${PHP_MINOR}-mbstring" "php${PHP_MINOR}-xml" "php${PHP_MINOR}-zip" \
+                -- php-mbstring php-xml php-zip || log "WARNING: optional PHP extensions for PIE not installed"
+    # Versioned packages may expose only php8.3 / phpize8.3 style names.
+    for tool in php phpize php-config; do
+      if ! command -v "${tool}" >/dev/null 2>&1 && command -v "${tool}${PHP_MINOR}" >/dev/null 2>&1; then
+        ${SUDO} ln -sf "$(command -v "${tool}${PHP_MINOR}")" "/usr/local/bin/${tool}"
+      fi
+    done
+  else
+    pkg_install php-cli php-dev php-mbstring php-xml php-zip autoconf automake libtool unzip \
+                libprotobuf-c-dev protobuf-c-compiler libffi-dev -- \
+                php-cli php-dev php-mbstring php-xml php-zip autoconf automake libtool unzip \
+                libprotobuf-c-dev protobuf-c-compiler libffi-dev
+  fi
+  hash -r
+  for tool in php phpize php-config protoc-c; do
+    command -v "${tool}" >/dev/null 2>&1 || { err "${tool} not found after PHP package install"; exit 1; }
+  done
+  php -v 2>&1 | head -n1 | sed 's/^/[provision]   /' || true
+
+  # ext-valkey_glide requires protoc >= 3.20.0.
+  protoc_ver="$(protoc --version 2>/dev/null | awk '{print $2}')"
+  if [ "$(printf '%s\n3.20.0\n' "${protoc_ver}" | sort -V | head -n1)" != "3.20.0" ]; then
+    err "protoc ${protoc_ver:-unknown} is older than 3.20.0 (required by valkey-glide-php)"
+    exit 1
+  fi
+
+  # The build compiles the GLIDE Rust core and needs cbindgen. rustup was
+  # installed above with no default toolchain; give the PHP build one (the
+  # rust/ engine still pins its own via rust/rust-toolchain.toml).
+  rustup toolchain install stable --profile minimal
+  rustup default stable
+  if ! command -v cbindgen >/dev/null 2>&1; then
+    cargo install cbindgen --locked
+  fi
+
+  # PIE: download the phar once.
+  if ! command -v pie >/dev/null 2>&1; then
+    curl -fsSL https://github.com/php/pie/releases/latest/download/pie.phar -o /tmp/pie.phar
+    ${SUDO} install -m 0755 /tmp/pie.phar /usr/local/bin/pie
+    rm -f /tmp/pie.phar
+  fi
+  pie --version 2>&1 | head -n1 | sed 's/^/[provision]   /' || true
+
+  # Install the exact requested release; hard-fail (do not fall back to a
+  # different version) so a run never silently benchmarks the wrong client.
+  ${SUDO} env "PATH=${PATH}" HOME="${HOME}" pie install -n "valkey-io/valkey-glide-php:${VALKEY_GLIDE_PHP_VERSION}"
+  ${SUDO} env "PATH=${PATH}" HOME="${HOME}" pie install -n phpredis/phpredis
+
+  php -m 2>&1 | grep -q '^valkey_glide$' || { err "valkey_glide extension is not loaded after install"; exit 1; }
+  php -m 2>&1 | grep -q '^redis$' || { err "redis (phpredis) extension is not loaded after install"; exit 1; }
+  log "  valkey_glide $(php -r 'echo phpversion("valkey_glide");') (requested ${VALKEY_GLIDE_PHP_VERSION}); redis $(php -r 'echo phpversion("redis");')"
+else
+  log "LANGUAGE: PHP — skipped (VALKEY_GLIDE_PHP_VERSION is empty)"
+fi
+
 # ─────────────────────────────────────────────────────────────────────────────
 # FUTURE ENGINES (leave room — see resp-bench plan §5.5):
 #   Go (#14):      install the Go toolchain + `go mod download`
-#   PHP (#15):     pkg_install php php-cli composer -- php-cli composer
 # Add each as its own "LANGUAGE:" block above, mirroring the pattern.
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -398,6 +485,10 @@ if [ "${SKIP_WARM_CACHES:-0}" != "1" ]; then
   make -C "${REPO_DIR}" python-build || log "WARNING: Python warm-up build failed (see above)"
   log "warming Rust build cache (cargo build --release)"
   make -C "${REPO_DIR}" rust-build || log "WARNING: Rust warm-up build failed (see above)"
+  if [ -n "${VALKEY_GLIDE_PHP_VERSION:-}" ]; then
+    log "warming PHP engine autoloader (php-build)"
+    make -C "${REPO_DIR}" php-build || log "WARNING: PHP warm-up build failed (see above)"
+  fi
 else
   log "SKIP_WARM_CACHES=1 — skipping engine cache warm-up"
 fi

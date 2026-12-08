@@ -1,0 +1,15 @@
+{
+    "description": "Smoke test of the PHP soak pipeline: valkey-glide-php, 1 cell, 5 min steady state, RSS sampled every 5s. Not a stability signal; use soak-php for the 12h run. Select the extension with bench-aws.sh --php-client-version.",
+    "x_axis": "connections",
+    "workload_template": "configs/workloads/reference/soak-standalone-5min-smoke.json",
+    "iterations": 1,
+    "cpu_interval": 5,
+    "dimensions": {
+        "connections": [
+            2
+        ],
+        "driver_config": [
+            "configs/drivers/high-throughput/valkey-glide-php.json"
+        ]
+    }
+}

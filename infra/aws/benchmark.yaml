@@ -91,6 +91,23 @@ Parameters:
       must be a gem version made of dot/hyphen-separated alphanumeric segments
       (e.g. 1.0.0 or 1.1.0.pre.rc2).
 
+  PhpClientVersion:
+    Type: String
+    Default: ""
+    Description: >-
+      Exact valkey-io/valkey-glide-php version the instance installs with PIE
+      from Packagist (exported as VALKEY_GLIDE_PHP_VERSION), e.g. 1.2.0 or
+      1.3.0-rc1 (no leading "v"). Empty (the default) skips the PHP toolchain
+      and extension installs entirely, so runs that do not use PHP engines pay
+      no provisioning cost. Needed for matrices that select valkey-glide-php
+      or phpredis.
+    # Same safe character set as RubyClientVersion, plus empty. Keep in sync
+    # with PHP_CLIENT_VERSION_PATTERN in bench-aws.sh.
+    AllowedPattern: "^([0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"
+    ConstraintDescription: >-
+      must be empty or a version made of dot/hyphen-separated alphanumeric
+      segments (e.g. 1.2.0 or 1.3.0-rc1).
+
   ResultsPrefix:
     Type: String
     Default: ""
@@ -98,9 +115,9 @@ Parameters:
     Description: >-
       S3 key prefix (no trailing slash) the run uploads to, computed by
       bench-aws.sh: runs/<JobId> by default, or (when --ruby-client-version
-      is passed) runs/ruby/<base>/release/<JobId> for releases and
-      runs/ruby/<base>/rc/<base>-<tag>/<JobId> for prereleases. Empty means
-      runs/<JobId>.
+      or --php-client-version is passed) runs/<lang>/<base>/release/<JobId>
+      for releases and runs/<lang>/<base>/rc/<base>-<tag>/<JobId> for
+      prereleases (<lang> = ruby or php). Empty means runs/<JobId>.
     # Must stay under runs/ (the only prefix the instance role can write) and
     # use only safe path segments: each starts with an alphanumeric, so no
     # empty, "." or ".." segments, spaces, or shell metacharacters.
@@ -274,6 +291,12 @@ Resources:
           # exact version. AllowedPattern restricts it to safe characters.
           export VALKEY_GLIDE_RUBY_VERSION="${RubyClientVersion}"
 
+          # Selected valkey-glide-php version (empty = skip the PHP toolchain
+          # and extension installs). provision.sh installs that exact version
+          # with PIE; run-remote.sh records the resolved version. Same
+          # AllowedPattern safety as the Ruby version above.
+          export VALKEY_GLIDE_PHP_VERSION="${PhpClientVersion}"
+
           # Cloud-agnostic toolchain install + engine build + cache warm-up.
           export REPO_DIR
           bash "$REPO_DIR/infra/provision.sh"
@@ -312,6 +335,10 @@ Outputs:
   RubyClientVersion:
     Description: Requested valkey-glide-rb gem version (only used by Ruby GLIDE matrices).
     Value: !Ref RubyClientVersion
+
+  PhpClientVersion:
+    Description: Requested valkey-glide-php version (empty when the PHP extensions were not installed).
+    Value: !Ref PhpClientVersion
 
   InstanceId:
     Description: The (self-terminating) benchmark instance.
