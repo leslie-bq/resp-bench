@@ -200,7 +200,7 @@ final class Benchmark
             // Collect partial metrics from each worker.
             $workerErrors = 0;
             foreach ($parentEnds as $fh) {
-                $payload = stream_get_contents($fh);
+                $payload = $this->readUntilEof($fh);
                 if ($payload === false || trim((string) $payload) === '') {
                     // A worker that wrote nothing died before reporting.
                     $workerErrors++;
@@ -229,6 +229,34 @@ final class Benchmark
 
         // Any worker that failed to run or exited non-zero makes the phase an ERROR.
         return ($workerErrors ?? 0) > 0 ? 'ERROR' : 'COMPLETED';
+    }
+
+    /**
+     * Read a worker's socket until the worker closes it.
+     *
+     * A worker only writes after its phase ends, which can be hours away.
+     * stream_get_contents() gives up after default_socket_timeout (60 s) and
+     * returns '', so keep reading through timeouts until EOF. Workers are
+     * bounded by their own deadline and then exit, which closes the socket.
+     *
+     * @param resource $fh
+     */
+    private function readUntilEof($fh): string|false
+    {
+        $payload = '';
+        while (true) {
+            $chunk = stream_get_contents($fh);
+            if ($chunk === false) {
+                return $payload === '' ? false : $payload;
+            }
+            $payload .= $chunk;
+            // feof() also reports true after a timeout, so check the metadata.
+            $meta = stream_get_meta_data($fh);
+            if (!$meta['timed_out']) {
+                // stream_get_contents() only returns without a timeout at EOF.
+                return $payload;
+            }
+        }
     }
 
     /**
