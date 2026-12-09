@@ -389,12 +389,38 @@ if [ -n "${VALKEY_GLIDE_PHP_VERSION}" ]; then
   done
   php -v 2>&1 | head -n1 | sed 's/^/[provision]   /' || true
 
-  # ext-valkey_glide requires protoc >= 3.20.0.
-  protoc_ver="$(protoc --version 2>/dev/null | awk '{print $2}')"
-  if [ "$(printf '%s\n3.20.0\n' "${protoc_ver}" | sort -V | head -n1)" != "3.20.0" ]; then
-    err "protoc ${protoc_ver:-unknown} is older than 3.20.0 (required by valkey-glide-php)"
-    exit 1
+  # ext-valkey_glide requires protoc >= 3.20.0, but AL2023 ships 3.19.6. If the
+  # distro protoc is too old, install the upstream release the valkey-glide-php
+  # README uses and put it first on PATH for the rest of provisioning.
+  protoc_too_old() {
+    local v
+    v="$(protoc --version 2>/dev/null | awk '{print $2}')"
+    [ "$(printf '%s\n3.20.0\n' "${v}" | sort -V | head -n1)" != "3.20.0" ]
+  }
+  if protoc_too_old; then
+    PROTOC_VERSION="${PROTOC_VERSION:-3.20.3}"
+    case "$(uname -m)" in
+      x86_64)  protoc_arch="x86_64" ;;
+      aarch64) protoc_arch="aarch_64" ;;
+      *) err "no protoc ${PROTOC_VERSION} release for $(uname -m)"; exit 1 ;;
+    esac
+    PROTOC_DIR="/usr/local/protoc-${PROTOC_VERSION}"
+    if [ ! -x "${PROTOC_DIR}/bin/protoc" ]; then
+      log "distro protoc is older than 3.20.0; installing protoc ${PROTOC_VERSION} into ${PROTOC_DIR}"
+      curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-${protoc_arch}.zip" \
+        -o /tmp/protoc.zip
+      ${SUDO} mkdir -p "${PROTOC_DIR}"
+      ${SUDO} unzip -q -o /tmp/protoc.zip -d "${PROTOC_DIR}"
+      rm -f /tmp/protoc.zip
+    fi
+    export PATH="${PROTOC_DIR}/bin:${PATH}"
+    hash -r
+    if protoc_too_old; then
+      err "protoc $(protoc --version 2>/dev/null) is still older than 3.20.0 after installing ${PROTOC_VERSION}"
+      exit 1
+    fi
   fi
+  protoc --version 2>&1 | sed 's/^/[provision]   /' || true
 
   # The build compiles the GLIDE Rust core and needs cbindgen. rustup was
   # installed above with no default toolchain; give the PHP build one (the
