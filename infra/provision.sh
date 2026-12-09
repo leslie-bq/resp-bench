@@ -446,7 +446,24 @@ if [ -n "${VALKEY_GLIDE_PHP_VERSION}" ]; then
 
   php -m 2>&1 | grep -q '^valkey_glide$' || { err "valkey_glide extension is not loaded after install"; exit 1; }
   php -m 2>&1 | grep -q '^redis$' || { err "redis (phpredis) extension is not loaded after install"; exit 1; }
+  # The engine forks one worker per connection.
+  php -m 2>&1 | grep -q '^pcntl$' || { err "pcntl extension is not available (the PHP engine needs it to fork workers)"; exit 1; }
   log "  valkey_glide $(php -r 'echo phpversion("valkey_glide");') (requested ${VALKEY_GLIDE_PHP_VERSION}); redis $(php -r 'echo phpversion("redis");')"
+
+  # Composer: the engine has no bundled autoloader (php/vendor/ is gitignored),
+  # so `make php-build` must run `composer install` or php-run exits 2 with
+  # "Autoloader not found". Verify the phar against the published SHA-256.
+  if ! command -v composer >/dev/null 2>&1; then
+    curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o /tmp/composer.phar
+    composer_sha="$(curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar.sha256 | awk '{print $1}')"
+    echo "${composer_sha}  /tmp/composer.phar" | sha256sum -c - >/dev/null \
+      || { err "composer.phar checksum mismatch"; rm -f /tmp/composer.phar; exit 1; }
+    ${SUDO} install -m 0755 /tmp/composer.phar /usr/local/bin/composer
+    rm -f /tmp/composer.phar
+  fi
+  # Composer refuses to run as root without this; UserData runs as root.
+  env_add 'export COMPOSER_ALLOW_SUPERUSER=1'
+  composer --version 2>&1 | head -n1 | sed 's/^/[provision]   /' || true
 else
   log "LANGUAGE: PHP — skipped (VALKEY_GLIDE_PHP_VERSION is empty)"
 fi
